@@ -40,14 +40,8 @@ def build_scheduler(project_root: Path, client, cfg: Config) -> BlockingSchedule
         except Exception as exc:
             _runtime_log.error("trade_job_failed", error=str(exc),
                                error_type=type(exc).__name__, exc_info=True)
-            try:
-                from . import discord_webhook
-                discord_webhook.post(
-                    cfg.discord_alert_webhook,
-                    discord_webhook.build_alert_embed("Trade job failed", str(exc)),
-                )
-            except Exception:
-                pass
+            from . import alerts
+            alerts.post_alert(cfg.discord_alert_webhook, "Trade job failed", str(exc))
 
     def report_wrapper():
         today = jobs._today_et()
@@ -59,14 +53,8 @@ def build_scheduler(project_root: Path, client, cfg: Config) -> BlockingSchedule
         except Exception as exc:
             _runtime_log.error("report_job_failed", error=str(exc),
                                error_type=type(exc).__name__, exc_info=True)
-            try:
-                from . import discord_webhook
-                discord_webhook.post(
-                    cfg.discord_alert_webhook,
-                    discord_webhook.build_alert_embed("Report job failed", str(exc)),
-                )
-            except Exception:
-                pass
+            from . import alerts
+            alerts.post_alert(cfg.discord_alert_webhook, "Report job failed", str(exc))
 
     sched = BlockingScheduler(timezone=ET)
     sched.add_job(

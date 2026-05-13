@@ -7,6 +7,7 @@ import sys
 import pandas as pd
 import structlog
 
+from . import alerts, calibration
 from .alpaca_client import AlpacaClient
 from .backtest import BacktestResult, passive_holder_curve, run_backtest
 from .config import Config, log_dir, project_root
@@ -269,6 +270,48 @@ def _cmd_report(client: AlpacaClient, log, send: bool) -> int:
     return 0 if 200 <= status < 300 else 1
 
 
+def _cmd_debug_alert(log, message: str) -> int:
+    cfg = Config.from_env()
+    posted, status = alerts.post_alert(
+        cfg.discord_alert_webhook,
+        "Debug alert (test)",
+        message,
+        level="warning",
+    )
+    if posted:
+        print(f"Alert posted to Discord. HTTP status: {status}")
+        return 0 if 200 <= status < 300 else 1
+    print("Alert was deduplicated (already sent within the dedup window).")
+    return 0
+
+
+def _cmd_calibration_report(log) -> int:
+    signals_path = log_dir() / "signals.log"
+    decisions = calibration.load_decisions_from_signals_log(signals_path)
+    will_trade = [d for d in decisions if d.will_trade]
+    print(f"Decisions loaded from {signals_path}: {len(decisions)}  "
+          f"(of which will_trade=True: {len(will_trade)})")
+    if not will_trade:
+        print("Nothing to score yet. Run the bot for a few rebalances first.")
+        return 0
+    scored = calibration.score_decisions(will_trade, project_root())
+    summary = calibration.summarize(scored)
+    print(f"Scored: {summary['count']} (decisions with ≥30d of forward data available)")
+    if summary["count"] == 0:
+        print("No decisions have enough forward data yet to score.")
+        return 0
+    print(f"Hit rate: {summary['hits']}/{summary['count']} "
+          f"({summary['hit_rate'] * 100:.1f}%)")
+    print()
+    print("Per-decision detail:")
+    for row in summary["rows"]:
+        marker = "✓" if row["picked_was_best"] else "✗"
+        print(f"  {marker} {row['decision_date']}  picked {row['picked']:4s}  "
+              f"realized_best={row['realized_best']:4s}  "
+              f"forward_returns={row['forward_returns']}")
+    return 0
+
+
 def _cmd_run(client: AlpacaClient, log) -> int:
     cfg = Config.from_env()
     log.info("scheduler_starting")
@@ -295,6 +338,12 @@ def _build_parser() -> argparse.ArgumentParser:
     report = sub.add_parser("report", help="daily Discord report")
     report.add_argument("--send", action="store_true", help="actually POST to the Discord webhook")
     sub.add_parser("run", help="start the long-running scheduler (3:45 PM trade + 4:30 PM report ET)")
+
+    debug = sub.add_parser("debug-alert", help="post a synthetic alert (tests the alert path + dedup)")
+    debug.add_argument("message", help="message body to send")
+
+    sub.add_parser("calibration-report",
+                   help="read signals.log and report dual-momentum pick hit-rate")
 
     backtest = sub.add_parser("backtest", help="run a backtest")
     bt_sub = backtest.add_subparsers(dest="strategy", required=True)
@@ -350,6 +399,10 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_report(client, log, args.send)
         if args.command == "run":
             return _cmd_run(client, log)
+        if args.command == "debug-alert":
+            return _cmd_debug_alert(log, args.message)
+        if args.command == "calibration-report":
+            return _cmd_calibration_report(log)
         if args.command == "backtest":
             if args.strategy == "buy-and-hold":
                 return _cmd_backtest_buy_and_hold(client, log, args)

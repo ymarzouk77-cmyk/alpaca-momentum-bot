@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import structlog
 
-from . import discord_webhook
+from . import alerts, discord_webhook, healthchecks
 from .backtest import Order, Portfolio
 from .config import Config
 from .data_fetcher import data_cache_dir, fetch_daily_bars_yfinance
@@ -188,11 +188,13 @@ def run_trade_job(
         order_count=len(orders),
     )
     if not orders:
+        healthchecks.ping_success("trade_job")
         return {"halted": False, "submitted": [], "daily_pnl": daily_pnl}
 
     intents = _convert_to_intents(client, orders, portfolio)
     results = [risk.place_order(intent) for intent in intents]
     save_state(state_path(project_root), state)
+    healthchecks.ping_success("trade_job")
     return {
         "halted": False,
         "submitted": [r.outcome for r in results],
@@ -202,11 +204,7 @@ def run_trade_job(
 
 
 def _alert(cfg: Config, title: str, message: str) -> None:
-    try:
-        discord_webhook.post(cfg.discord_alert_webhook,
-                             discord_webhook.build_alert_embed(title, message))
-    except Exception as exc:
-        _runtime_log.error("alert_post_failed", error=str(exc))
+    alerts.post_alert(cfg.discord_alert_webhook, title, message)
 
 
 # ---- report job ------------------------------------------------------------
@@ -305,4 +303,6 @@ def run_report_job(
                                   discord_webhook.build_report_embed(inputs))
     _runtime_log.info("report_posted", status=status, equity=equity,
                       day_pnl_pct=day_pnl_pct, total_return_pct=total_return_pct)
+    if 200 <= status < 300:
+        healthchecks.ping_success("report_job")
     return status

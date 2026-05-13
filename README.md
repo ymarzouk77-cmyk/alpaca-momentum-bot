@@ -4,7 +4,7 @@ Automated paper-trading bot on Alpaca with a dual momentum strategy. **Paper-onl
 
 ## Status
 
-Phase 4 (Paper deployment, local) — APScheduler with trade job at 3:45 PM ET and report job at 4:30 PM ET. RiskManager is the single chokepoint for all live order placement; auto-resetting kill switch at −5% daily loss. Daily Discord reports + immediate alerts on a separate webhook. Live execution uses Market-on-Close orders (whole shares only); backtest engine continues to use fractional shares.
+Phase 5 (Monitoring + alerts) — alert dedup (1-hour TTL on identical messages so a repeating error doesn't spam Discord), optional healthchecks.io ping on each successful job run, and a hit-rate calibration report computed from the strategy decision log.
 
 ## Setup
 
@@ -30,6 +30,10 @@ uv run mybot status              # account + positions + bot state
 uv run mybot trade-now           # run today's decide-and-trade cycle once
 uv run mybot report --send       # post today's Discord report immediately
 uv run mybot run                 # start the long-running scheduler
+
+# monitoring (Phase 5)
+uv run mybot debug-alert "test"  # post a synthetic alert (verifies the path + dedup)
+uv run mybot calibration-report  # hit-rate of strategy picks vs realized 1-month winners
 
 # backtests (Phase 2-3)
 uv run mybot backtest dual-momentum --start 2010-01-01 --end 2024-12-31
