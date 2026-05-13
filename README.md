@@ -4,7 +4,7 @@ Automated paper-trading bot on Alpaca with a dual momentum strategy. **Paper-onl
 
 ## Status
 
-Phase 1 (Foundation) — project scaffold, config, structured logging, Alpaca client wrapper, CLI smoke tests.
+Phase 2 (Backtester) — event-driven engine, parquet-cached daily-bar fetcher, buy-and-hold canary strategy. Decisions on bar close T, fills on bar open T+1, 2 bps per-side slippage.
 
 ## Setup
 
@@ -29,6 +29,16 @@ uv run mybot account
 ```
 
 Every command writes structured JSON to `logs/runtime.log`. Errors also go to `logs/errors.log`.
+
+## Backtests
+
+```bash
+uv run python -m mybot.cli backtest buy-and-hold SPY --start 2023-01-01 --end 2024-12-31
+```
+
+Daily bars are cached to `data/bars/{symbol}_1d.parquet` on first fetch; subsequent runs of the same range are network-free.
+
+The canary report prints three returns side-by-side: the strategy's return, the engine's passive-holder benchmark (same fill convention), and a raw first-close-to-last-close return for cross-checking against external sources like Yahoo Finance.
 
 ## Tests
 

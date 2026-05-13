@@ -44,14 +44,8 @@ class AlpacaClient:
     def get_account(self):
         return self._trading.get_account()
 
-    def get_recent_daily_bars(self, symbol: str, days: int = 5):
-        """Return last `days` calendar days of daily bars for `symbol`.
-
-        We over-fetch (×2) on the start date to absorb weekends/holidays;
-        the caller is expected to slice to the bars it actually wants.
-        """
-        end = datetime.now(timezone.utc)
-        start = end - timedelta(days=days * 2 + 5)
+    def get_daily_bars(self, symbol: str, start: datetime, end: datetime):
+        """Daily bars for `symbol` over [start, end]. IEX feed (free tier)."""
         req = StockBarsRequest(
             symbol_or_symbols=symbol,
             timeframe=TimeFrame.Day,
@@ -60,3 +54,9 @@ class AlpacaClient:
             feed=DataFeed.IEX,  # free tier; SIP requires paid subscription
         )
         return self._data.get_stock_bars(req)
+
+    def get_recent_daily_bars(self, symbol: str, days: int = 5):
+        """Convenience wrapper for the CLI smoke test."""
+        end = datetime.now(timezone.utc)
+        start = end - timedelta(days=days * 2 + 5)
+        return self.get_daily_bars(symbol, start, end)
