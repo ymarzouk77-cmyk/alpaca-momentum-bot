@@ -129,17 +129,52 @@ def _fill_price(order: Order, bar: pd.Series, slippage_bps: float) -> float | No
     return None
 
 
-def _execute(order: Order, bar: pd.Series, current_date: pd.Timestamp, slippage_bps: float) -> Fill | None:
+def _execute(
+    order: Order,
+    bar: pd.Series,
+    current_date: pd.Timestamp,
+    slippage_bps: float,
+    portfolio: Portfolio,
+) -> Fill | None:
+    """Resolve `order` against `bar` and `portfolio`. Clamps to cash and position.
+
+    Buys are clamped to available cash; sells are clamped to held position. This makes
+    "sell A then buy B" rebalances robust to overnight price drift without the strategy
+    needing to estimate post-sell cash precisely. As long as the strategy submits the
+    sell BEFORE the buy in its returned list, the engine processes them in order and
+    the buy sees the post-sell cash.
+    """
     fill_price = _fill_price(order, bar, slippage_bps)
     if fill_price is None or fill_price <= 0:
         return None
+
     if order.qty is not None:
         qty = order.qty
-        notional = -qty * fill_price  # signed cash flow
+        if qty > 0:
+            max_qty = portfolio.cash / fill_price
+            qty = min(qty, max_qty)
+        else:
+            held = portfolio.positions.get(order.symbol, 0.0)
+            qty = max(qty, -held)
+        if abs(qty) < 1e-12:
+            return None
+        notional = -qty * fill_price
     else:
-        assert order.notional is not None
-        notional = -order.notional  # if notional is positive (buy), cash flow is negative
-        qty = order.notional / fill_price
+        amt = order.notional
+        assert amt is not None
+        if amt > 0:
+            amt = min(amt, portfolio.cash)
+            if amt < 1e-6:
+                return None
+            qty = amt / fill_price
+        else:
+            held = portfolio.positions.get(order.symbol, 0.0)
+            max_sell_amt = -held * fill_price  # negative
+            amt = max(amt, max_sell_amt)
+            if abs(amt) < 1e-6:
+                return None
+            qty = amt / fill_price
+        notional = -amt
     return Fill(date=current_date, symbol=order.symbol, qty=qty, price=fill_price, notional=notional)
 
 
@@ -176,7 +211,7 @@ def run_backtest(
             bar = bars_today.get(order.symbol)
             if bar is None:
                 continue
-            fill = _execute(order, bar, current_date, slippage_bps)
+            fill = _execute(order, bar, current_date, slippage_bps, portfolio)
             if fill is not None:
                 portfolio.apply_fill(fill)
                 fills_log.append(fill)

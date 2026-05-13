@@ -78,10 +78,14 @@ def fetch_daily_bars(
     if need_fetch:
         fetch_start = min(start_ts, cached["date"].min()) if not cached.empty else start_ts
         fetch_end = max(end_ts, cached["date"].max()) if not cached.empty else end_ts
+        # +1 day on end so Alpaca's daily bar timestamped during fetch_end
+        # (typically 09:30 ET = 13:30 or 14:30 UTC) isn't excluded by an
+        # end filter set to 00:00 UTC. The post-fetch mask still slices to
+        # the requested range.
         response = client.get_daily_bars(
             symbol,
             _to_utc_datetime(fetch_start),
-            _to_utc_datetime(fetch_end),
+            _to_utc_datetime(fetch_end + pd.Timedelta(days=1)),
         )
         fetched = _alpaca_to_dataframe(response, symbol)
         combined = (

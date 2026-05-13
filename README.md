@@ -4,7 +4,7 @@ Automated paper-trading bot on Alpaca with a dual momentum strategy. **Paper-onl
 
 ## Status
 
-Phase 2 (Backtester) — event-driven engine, parquet-cached daily-bar fetcher, buy-and-hold canary strategy. Decisions on bar close T, fills on bar open T+1, 2 bps per-side slippage.
+Phase 3 (First strategy) — Antonacci dual momentum (GEM) on SPY/EFA/AGG, monthly rebalance, 12-month lookback. Engine clamps buys/sells to available cash/position so rotation rebalances are robust to overnight gaps.
 
 ## Setup
 
@@ -34,6 +34,7 @@ Every command writes structured JSON to `logs/runtime.log`. Errors also go to `l
 
 ```bash
 uv run python -m mybot.cli backtest buy-and-hold SPY --start 2023-01-01 --end 2024-12-31
+uv run python -m mybot.cli backtest dual-momentum --start 2014-01-01 --end 2024-12-31
 ```
 
 Daily bars are cached to `data/bars/{symbol}_1d.parquet` on first fetch; subsequent runs of the same range are network-free.

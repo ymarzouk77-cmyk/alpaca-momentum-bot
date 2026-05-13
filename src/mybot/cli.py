@@ -12,7 +12,7 @@ from .backtest import BacktestResult, passive_holder_curve, run_backtest
 from .config import Config, log_dir, project_root
 from .data_fetcher import data_cache_dir, fetch_daily_bars
 from .logging_config import configure_logging
-from .strategies import BuyAndHold
+from .strategies import BuyAndHold, DualMomentum
 
 
 def _cmd_account(client: AlpacaClient, log) -> int:
@@ -101,6 +101,85 @@ def _cmd_backtest_buy_and_hold(client: AlpacaClient, log, args) -> int:
     return 0
 
 
+DUAL_MOMENTUM_UNIVERSE = ("SPY", "EFA", "AGG")
+
+
+def _cmd_backtest_dual_momentum(client: AlpacaClient, log, args) -> int:
+    start = pd.Timestamp(args.start)
+    end = pd.Timestamp(args.end)
+    cache_dir = data_cache_dir(project_root())
+
+    # Fetch a 12-month buffer before `start` so the first rebalance has lookback data.
+    fetch_start = start - pd.DateOffset(months=14)
+
+    log.info("backtest_start", strategy="dual-momentum",
+             start=str(start.date()), end=str(end.date()), cash=args.cash)
+
+    data: dict[str, pd.DataFrame] = {}
+    for symbol in DUAL_MOMENTUM_UNIVERSE:
+        bars = fetch_daily_bars(client, symbol, fetch_start, end, cache_dir)
+        if bars.empty:
+            print(f"No data for {symbol}", file=sys.stderr)
+            return 1
+        data[symbol] = bars
+
+    # Slice each frame to start..end for the actual backtest run.
+    run_data = {sym: df[df["date"] >= start].reset_index(drop=True) for sym, df in data.items()}
+    # ... but the strategy still needs to see the pre-start lookback. Pass full data.
+    strategy = DualMomentum()
+    result = run_backtest(strategy, data, initial_cash=args.cash)
+    # Trim result equity curve to start..end for honest reporting.
+    mask = result.equity_curve["date"] >= start
+    result.equity_curve = result.equity_curve.loc[mask].reset_index(drop=True)
+    # Rebase: pretend we started with `cash` on `start` (first equity in the trimmed curve).
+    if not result.equity_curve.empty:
+        first = float(result.equity_curve["equity"].iloc[0])
+        if first != args.cash and first > 0:
+            result.equity_curve = result.equity_curve.copy()
+            result.equity_curve["equity"] = result.equity_curve["equity"] * (args.cash / first)
+            result.initial_cash = args.cash
+
+    spy_bars = run_data["SPY"]
+    benchmark = passive_holder_curve(spy_bars, initial_cash=args.cash)
+    benchmark_total = float(benchmark["equity"].iloc[-1]) / args.cash - 1
+
+    first_close = float(spy_bars.iloc[0]["close"])
+    last_close = float(spy_bars.iloc[-1]["close"])
+    raw_spy_return = last_close / first_close - 1
+
+    log.info("backtest_complete",
+             strategy=result.name,
+             total_return=result.total_return,
+             spy_passive_return=benchmark_total,
+             spy_raw_return=raw_spy_return,
+             fills=len(result.fills),
+             sharpe=result.sharpe,
+             max_drawdown=result.max_drawdown)
+
+    print(f"Backtest: {result.name}")
+    print(f"  Period:        {result.equity_curve['date'].iloc[0].date()} to {result.equity_curve['date'].iloc[-1].date()}")
+    print(f"  Initial cash:  ${result.initial_cash:>14,.2f}")
+    print(f"  Final equity:  ${result.final_equity:>14,.2f}")
+    print(f"  Total return:  {result.total_return * 100:>+14.2f}%")
+    print(f"  Sharpe (ann):  {result.sharpe:>14.2f}")
+    print(f"  Max drawdown:  {result.max_drawdown * 100:>+14.2f}%")
+    print(f"  Trades:        {len(result.fills):>14d}")
+    print()
+    print(f"SPY buy-and-hold benchmark (same period, same fill convention):")
+    print(f"  Total return:  {benchmark_total * 100:>+14.2f}%")
+    print(f"  Diff (DM - SPY): {(result.total_return - benchmark_total) * 100:+.2f}%")
+    print()
+    print(f"SPY raw close-to-close (no slippage; external cross-check):")
+    print(f"  Total return:  {raw_spy_return * 100:>+14.2f}%")
+    if result.fills:
+        print()
+        print("Trade log:")
+        for f in result.fills:
+            side = "BUY " if f.qty > 0 else "SELL"
+            print(f"  {f.date.date()}  {side} {f.symbol:4s}  qty={f.qty:>+10.4f}  px=${f.price:>8.2f}")
+    return 0
+
+
 def _print_result(result: BacktestResult, bars: pd.DataFrame,
                   benchmark_total: float, diff_bps: float, raw_return: float) -> None:
     print(f"Backtest: {result.name}")
@@ -136,6 +215,11 @@ def _build_parser() -> argparse.ArgumentParser:
     bh.add_argument("--end", required=True, help="YYYY-MM-DD")
     bh.add_argument("--cash", type=float, default=100_000.0)
 
+    dm = bt_sub.add_parser("dual-momentum", help="Antonacci GEM on SPY/EFA/AGG")
+    dm.add_argument("--start", required=True, help="YYYY-MM-DD")
+    dm.add_argument("--end", required=True, help="YYYY-MM-DD")
+    dm.add_argument("--cash", type=float, default=100_000.0)
+
     return parser
 
 
@@ -164,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "backtest":
             if args.strategy == "buy-and-hold":
                 return _cmd_backtest_buy_and_hold(client, log, args)
+            if args.strategy == "dual-momentum":
+                return _cmd_backtest_dual_momentum(client, log, args)
             print(f"Unknown backtest strategy: {args.strategy}", file=sys.stderr)
             return 2
         print(f"Unknown command: {args.command}", file=sys.stderr)
