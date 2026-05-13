@@ -11,8 +11,9 @@ Phase 1 (Foundation) — project scaffold, config, structured logging, Alpaca cl
 ```bash
 uv sync --all-extras
 cp .env.example .env
-# fill in ALPACA_API_KEY, ALPACA_SECRET_KEY, DISCORD_REPORT_WEBHOOK, DISCORD_ALERT_WEBHOOK
 ```
+
+Then open `.env` in your editor and fill in `ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `DISCORD_REPORT_WEBHOOK`, `DISCORD_ALERT_WEBHOOK`. Leave `ALPACA_BASE_URL` as the paper endpoint.
 
 `uv sync` will fetch a Python 3.11 interpreter into the project venv automatically.
 
