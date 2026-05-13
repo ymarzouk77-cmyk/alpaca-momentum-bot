@@ -4,7 +4,9 @@ Automated paper-trading bot on Alpaca with a dual momentum strategy. **Paper-onl
 
 ## Status
 
-Phase 5 (Monitoring + alerts) — alert dedup (1-hour TTL on identical messages so a repeating error doesn't spam Discord), optional healthchecks.io ping on each successful job run, and a hit-rate calibration report computed from the strategy decision log.
+Phase 6 (VPS deployment) — systemd unit, logrotate config, end-to-end `DEPLOY.md` from fresh Ubuntu 22.04 to a running bot.
+
+To deploy, follow [DEPLOY.md](DEPLOY.md).
 
 ## Setup
 

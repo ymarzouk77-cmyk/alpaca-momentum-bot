@@ -1,0 +1,19 @@
+[Unit]
+Description=Alpaca Momentum Bot scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mybot
+Group=mybot
+WorkingDirectory=/home/mybot/alpaca-momentum-bot
+ExecStart=/home/mybot/.local/bin/uv run python -m mybot.cli run
+Restart=on-failure
+RestartSec=30s
+Environment=PYTHONUNBUFFERED=1
+# systemd captures stdout/stderr to journald; the bot also writes
+# structured JSON to logs/*.log inside the working directory.
+
+[Install]
+WantedBy=multi-user.target
