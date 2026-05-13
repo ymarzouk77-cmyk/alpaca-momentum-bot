@@ -33,11 +33,13 @@ Every command writes structured JSON to `logs/runtime.log`. Errors also go to `l
 ## Backtests
 
 ```bash
+uv run python -m mybot.cli backtest dual-momentum --start 2010-01-01 --end 2024-12-31
 uv run python -m mybot.cli backtest buy-and-hold SPY --start 2023-01-01 --end 2024-12-31
-uv run python -m mybot.cli backtest dual-momentum --start 2014-01-01 --end 2024-12-31
 ```
 
-Daily bars are cached to `data/bars/{symbol}_1d.parquet` on first fetch; subsequent runs of the same range are network-free.
+**Backtests default to yfinance** as the data source — adjusted (split + dividend) closes, decades of history, what every dual-momentum study uses. Live trading uses Alpaca; this isolation is deliberate. Pass `--source alpaca` to read from the IEX cache instead (not recommended for momentum-style strategies because IEX-only closes diverge from official closes for thinly-traded ETFs).
+
+Daily bars are cached to `data/bars/{symbol}_1d_{source}.parquet` on first fetch; subsequent runs of the same range are network-free.
 
 The canary report prints three returns side-by-side: the strategy's return, the engine's passive-holder benchmark (same fill convention), and a raw first-close-to-last-close return for cross-checking against external sources like Yahoo Finance.
 

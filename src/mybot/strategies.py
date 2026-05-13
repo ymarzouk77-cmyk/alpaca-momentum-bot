@@ -7,8 +7,12 @@ produces the same result on every run.
 from __future__ import annotations
 
 import pandas as pd
+import structlog
 
 from .backtest import Order, Portfolio
+
+
+_signals_log = structlog.get_logger("mybot.signals")
 
 
 class DualMomentum:
@@ -89,6 +93,19 @@ class DualMomentum:
             if qty > 0:
                 current_position = sym
                 break
+
+        _signals_log.info(
+            "dual_momentum_decision",
+            decision_date=str(prev_bar_date.date()),
+            execution_date=str(current_date.date()),
+            spy_return=round(returns[spy], 6),
+            efa_return=round(returns[efa], 6),
+            agg_return=round(returns[agg], 6),
+            equity_choice=equity_choice,
+            target=target,
+            current_position=current_position,
+            will_trade=(current_position != target),
+        )
 
         if current_position == target:
             return []

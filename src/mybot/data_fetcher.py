@@ -105,3 +105,88 @@ def fetch_daily_bars(
 
 def data_cache_dir(project_root: Path) -> Path:
     return project_root / "data" / "bars"
+
+
+# ---- yfinance source (BACKTEST ONLY — adjusted closes) ---------------------
+
+def _normalize_yfinance_df(raw: "pd.DataFrame") -> pd.DataFrame:
+    """Flatten yfinance's MultiIndex columns and rename to our canonical schema."""
+    if raw.empty:
+        return _empty_cache()
+    df = raw.reset_index()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df = df.rename(
+        columns={
+            "Date": "date",
+            "Datetime": "date",
+            "Open": "open",
+            "High": "high",
+            "Low": "low",
+            "Close": "close",
+            "Volume": "volume",
+        }
+    )
+    df = df[BAR_COLUMNS]
+    df["date"] = pd.to_datetime(df["date"]).dt.tz_localize(None).dt.normalize()
+    df["volume"] = df["volume"].fillna(0).astype("int64")
+    return df
+
+
+def fetch_daily_bars_yfinance(
+    symbol: str,
+    start: pd.Timestamp | datetime,
+    end: pd.Timestamp | datetime,
+    cache_dir: Path,
+    *,
+    downloader=None,
+) -> pd.DataFrame:
+    """Daily bars from yfinance with the same parquet cache pattern as Alpaca.
+
+    Returns DIVIDEND- AND SPLIT-ADJUSTED closes (yfinance auto_adjust=True). This is
+    the right input for momentum strategies — comparing total returns, not bare prices.
+    Use this ONLY for backtests; live trading still uses the Alpaca source.
+
+    `downloader` is injectable for tests (defaults to yfinance.download).
+    """
+    symbol = symbol.upper()
+    start_ts = pd.Timestamp(start).normalize().tz_localize(None)
+    end_ts = pd.Timestamp(end).normalize().tz_localize(None)
+    cache_path = cache_dir / f"{symbol}_1d_yfinance.parquet"
+
+    cached = pd.read_parquet(cache_path) if cache_path.exists() else _empty_cache()
+
+    need_fetch = True
+    if not cached.empty:
+        if cached["date"].min() <= start_ts and cached["date"].max() >= end_ts:
+            need_fetch = False
+
+    if need_fetch:
+        if downloader is None:
+            import yfinance as yf
+            downloader = yf.download
+        fetch_start = min(start_ts, cached["date"].min()) if not cached.empty else start_ts
+        fetch_end = max(end_ts, cached["date"].max()) if not cached.empty else end_ts
+        # yfinance treats `end` as exclusive, so add 1 day to include end_ts.
+        raw = downloader(
+            symbol,
+            start=fetch_start.strftime("%Y-%m-%d"),
+            end=(fetch_end + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+            auto_adjust=True,
+            progress=False,
+            actions=False,
+        )
+        fetched = _normalize_yfinance_df(raw)
+        combined = (
+            pd.concat([cached, fetched], ignore_index=True)
+            .drop_duplicates(subset=["date"], keep="last")
+            .sort_values("date")
+            .reset_index(drop=True)
+        )
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        combined.to_parquet(cache_path, index=False)
+    else:
+        combined = cached
+
+    mask = (combined["date"] >= start_ts) & (combined["date"] <= end_ts)
+    return combined.loc[mask].reset_index(drop=True)

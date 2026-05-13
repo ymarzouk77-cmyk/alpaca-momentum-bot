@@ -10,7 +10,7 @@ import structlog
 from .alpaca_client import AlpacaClient
 from .backtest import BacktestResult, passive_holder_curve, run_backtest
 from .config import Config, log_dir, project_root
-from .data_fetcher import data_cache_dir, fetch_daily_bars
+from .data_fetcher import data_cache_dir, fetch_daily_bars, fetch_daily_bars_yfinance
 from .logging_config import configure_logging
 from .strategies import BuyAndHold, DualMomentum
 
@@ -62,16 +62,23 @@ def _cmd_health(client: AlpacaClient, log) -> int:
     return 0 if ok else 1
 
 
+def _fetch_bars_for_backtest(client: AlpacaClient, symbol: str, start: pd.Timestamp,
+                              end: pd.Timestamp, cache_dir, source: str) -> pd.DataFrame:
+    if source == "yfinance":
+        return fetch_daily_bars_yfinance(symbol, start, end, cache_dir)
+    return fetch_daily_bars(client, symbol, start, end, cache_dir)
+
+
 def _cmd_backtest_buy_and_hold(client: AlpacaClient, log, args) -> int:
     symbol = args.symbol.upper()
     start = pd.Timestamp(args.start)
     end = pd.Timestamp(args.end)
     cache_dir = data_cache_dir(project_root())
 
-    log.info("backtest_start", strategy="buy-and-hold", symbol=symbol,
+    log.info("backtest_start", strategy="buy-and-hold", symbol=symbol, source=args.source,
              start=str(start.date()), end=str(end.date()), cash=args.cash)
 
-    bars = fetch_daily_bars(client, symbol, start, end, cache_dir)
+    bars = _fetch_bars_for_backtest(client, symbol, start, end, cache_dir, args.source)
     if len(bars) < 2:
         print(f"Need at least 2 bars; got {len(bars)} for {symbol} in [{args.start}, {args.end}]",
               file=sys.stderr)
@@ -112,12 +119,12 @@ def _cmd_backtest_dual_momentum(client: AlpacaClient, log, args) -> int:
     # Fetch a 12-month buffer before `start` so the first rebalance has lookback data.
     fetch_start = start - pd.DateOffset(months=14)
 
-    log.info("backtest_start", strategy="dual-momentum",
+    log.info("backtest_start", strategy="dual-momentum", source=args.source,
              start=str(start.date()), end=str(end.date()), cash=args.cash)
 
     data: dict[str, pd.DataFrame] = {}
     for symbol in DUAL_MOMENTUM_UNIVERSE:
-        bars = fetch_daily_bars(client, symbol, fetch_start, end, cache_dir)
+        bars = _fetch_bars_for_backtest(client, symbol, fetch_start, end, cache_dir, args.source)
         if bars.empty:
             print(f"No data for {symbol}", file=sys.stderr)
             return 1
@@ -209,16 +216,24 @@ def _build_parser() -> argparse.ArgumentParser:
 
     backtest = sub.add_parser("backtest", help="run a backtest")
     bt_sub = backtest.add_subparsers(dest="strategy", required=True)
+
+    def _add_common_backtest_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--start", required=True, help="YYYY-MM-DD")
+        p.add_argument("--end", required=True, help="YYYY-MM-DD")
+        p.add_argument("--cash", type=float, default=100_000.0)
+        p.add_argument(
+            "--source",
+            choices=["yfinance", "alpaca"],
+            default="yfinance",
+            help="historical data source (default: yfinance — adjusted closes, decades of history)",
+        )
+
     bh = bt_sub.add_parser("buy-and-hold", help="buy-and-hold canary (validates the engine)")
     bh.add_argument("symbol", help="ticker, e.g. SPY")
-    bh.add_argument("--start", required=True, help="YYYY-MM-DD")
-    bh.add_argument("--end", required=True, help="YYYY-MM-DD")
-    bh.add_argument("--cash", type=float, default=100_000.0)
+    _add_common_backtest_args(bh)
 
     dm = bt_sub.add_parser("dual-momentum", help="Antonacci GEM on SPY/EFA/AGG")
-    dm.add_argument("--start", required=True, help="YYYY-MM-DD")
-    dm.add_argument("--end", required=True, help="YYYY-MM-DD")
-    dm.add_argument("--cash", type=float, default=100_000.0)
+    _add_common_backtest_args(dm)
 
     return parser
 
