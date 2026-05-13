@@ -65,7 +65,18 @@ class DualMomentum:
         ref_history = history[self.universe[0]]
         last_bar_date = ref_history["date"].iloc[-1]
         prev_bar_date = ref_history["date"].iloc[-2]
-        if last_bar_date.month == prev_bar_date.month and last_bar_date.year == prev_bar_date.year:
+
+        # Bootstrap exception: if the portfolio holds no positions at all (just
+        # cash), rebalance immediately rather than waiting for the next
+        # month-end. This makes deploy day produce an actual trade instead of
+        # weeks of idle cash. After the first fill the portfolio is no longer
+        # uninvested, and the normal calendar-month rebalance trigger resumes.
+        is_uninvested = not any(qty > 0 for qty in portfolio.positions.values())
+        same_month = (
+            last_bar_date.month == prev_bar_date.month
+            and last_bar_date.year == prev_bar_date.year
+        )
+        if same_month and not is_uninvested:
             return []
 
         lookback_start_date = prev_bar_date - pd.DateOffset(months=self.lookback_months)

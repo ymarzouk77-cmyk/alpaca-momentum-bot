@@ -162,6 +162,32 @@ def test_dual_momentum_waits_for_full_lookback():
     assert result.fills == []
 
 
+def test_dual_momentum_bootstraps_uninvested_portfolio_mid_month():
+    """An uninvested portfolio rebalances immediately on first call with valid lookback,
+    even on a mid-month date that wouldn't normally trigger a rebalance."""
+    data = _build_universe(spy_end=120, efa_end=110, agg_end=102, months=14)
+    cutoff = pd.Timestamp("2023-01-10")  # mid-January, well past first valid lookback
+    sub_history = {sym: df[df["date"] <= cutoff].reset_index(drop=True) for sym, df in data.items()}
+
+    portfolio = Portfolio(cash=10_000)  # 100% cash, no positions
+    orders = DualMomentum().on_bar(cutoff, sub_history, portfolio)
+
+    assert len(orders) == 1
+    assert orders[0].symbol == "SPY"  # SPY leads in this synthetic data
+
+
+def test_dual_momentum_does_not_re_bootstrap_when_already_invested_mid_month():
+    """Once we hold a position, mid-month calls do nothing — month-end check resumes."""
+    data = _build_universe(spy_end=120, efa_end=110, agg_end=102, months=14)
+    cutoff = pd.Timestamp("2023-01-10")
+    sub_history = {sym: df[df["date"] <= cutoff].reset_index(drop=True) for sym, df in data.items()}
+
+    portfolio = Portfolio(cash=0.0, positions={"SPY": 100.0})
+    orders = DualMomentum().on_bar(cutoff, sub_history, portfolio)
+
+    assert orders == []
+
+
 def test_dual_momentum_holds_position_when_signal_unchanged():
     # Constant prices → no rebalance, but ALSO the strategy's first decision
     # will be to buy AGG (since all assets return 0% and the SPY > AGG check fails).
