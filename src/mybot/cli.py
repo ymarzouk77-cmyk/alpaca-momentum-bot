@@ -11,7 +11,10 @@ from .alpaca_client import AlpacaClient
 from .backtest import BacktestResult, passive_holder_curve, run_backtest
 from .config import Config, log_dir, project_root
 from .data_fetcher import data_cache_dir, fetch_daily_bars, fetch_daily_bars_yfinance
+from .jobs import run_report_job, run_trade_job
 from .logging_config import configure_logging
+from .scheduler import build_scheduler
+from .state import load_state, state_path
 from .strategies import BuyAndHold, DualMomentum
 
 
@@ -206,6 +209,80 @@ def _print_result(result: BacktestResult, bars: pd.DataFrame,
     print(f"  Total return:  {raw_return * 100:>+14.2f}%   (compare to e.g. Yahoo Finance SPY for same range)")
 
 
+def _cmd_status(client: AlpacaClient, log) -> int:
+    account = client.get_account()
+    positions = client.get_positions()
+    state = load_state(state_path(project_root()))
+
+    log.info("status_fetched", equity=str(account.equity), positions=len(positions))
+
+    print(f"Account:      {account.account_number}")
+    print(f"  Status:     {account.status}")
+    print(f"  Equity:     ${account.equity}")
+    print(f"  Cash:       ${account.cash}")
+    print(f"  Day P&L:    ${float(account.equity) - float(account.last_equity):+,.2f}  "
+          f"({(float(account.equity) / float(account.last_equity) - 1) * 100:+.2f}%)")
+    print()
+    print(f"Positions ({len(positions)}):")
+    if not positions:
+        print("  none")
+    for p in positions:
+        print(f"  {p.symbol:5s}  {float(p.qty):>10.2f} sh   "
+              f"market_value=${float(p.market_value):,.2f}   "
+              f"unrealized_pl=${float(p.unrealized_pl):+,.2f}")
+    print()
+    if state is None:
+        print("State: not initialized (run `trade-now` or `run` to initialize)")
+    else:
+        print(f"State:")
+        print(f"  Inception:        {state.inception_date}  "
+              f"equity=${state.inception_equity:,.2f}  "
+              f"SPY=${state.inception_spy_close:.2f}")
+        print(f"  Halted:           {state.halted}")
+        if state.halted:
+            print(f"  Halt date:        {state.halt_date}")
+            print(f"  Halt reason:      {state.halt_reason}")
+    return 0
+
+
+def _cmd_trade_now(client: AlpacaClient, log) -> int:
+    cfg = Config.from_env()
+    result = run_trade_job(project_root(), client, cfg)
+    print(f"Trade job result: {result.get('halted') and 'HALTED' or 'OK'}")
+    if result.get("halted"):
+        print(f"  Reason: {result.get('reason')}")
+    print(f"  Daily P&L: {result.get('daily_pnl', 0) * 100:+.2f}%")
+    outcomes = result.get("submitted", [])
+    print(f"  Orders submitted: {len(outcomes)}")
+    for r in result.get("results", []):
+        print(f"    {r.intent.symbol} qty={r.intent.qty}  → {r.outcome}  ({r.reason})")
+    return 0
+
+
+def _cmd_report(client: AlpacaClient, log, send: bool) -> int:
+    if not send:
+        print("Use `report --send` to actually post to Discord.", file=sys.stderr)
+        return 1
+    cfg = Config.from_env()
+    status = run_report_job(project_root(), client, cfg)
+    print(f"Discord report posted. HTTP status: {status}")
+    return 0 if 200 <= status < 300 else 1
+
+
+def _cmd_run(client: AlpacaClient, log) -> int:
+    cfg = Config.from_env()
+    log.info("scheduler_starting")
+    sched = build_scheduler(project_root(), client, cfg)
+    print("Scheduler started. Trade job @ 3:45 PM ET, report job @ 4:30 PM ET (weekdays).")
+    print("Press Ctrl-C to stop.")
+    try:
+        sched.start()
+    except (KeyboardInterrupt, SystemExit):
+        log.info("scheduler_stopped")
+        sched.shutdown()
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mybot", description="Alpaca paper trading bot")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -213,6 +290,11 @@ def _build_parser() -> argparse.ArgumentParser:
     bars = sub.add_parser("bars", help="show 5 most recent daily bars for a symbol")
     bars.add_argument("symbol", help="ticker, e.g. SPY")
     sub.add_parser("health", help="connectivity + account status check")
+    sub.add_parser("status", help="account, positions, and bot state")
+    sub.add_parser("trade-now", help="run today's trade job once (acceptance test for Phase 4)")
+    report = sub.add_parser("report", help="daily Discord report")
+    report.add_argument("--send", action="store_true", help="actually POST to the Discord webhook")
+    sub.add_parser("run", help="start the long-running scheduler (3:45 PM trade + 4:30 PM report ET)")
 
     backtest = sub.add_parser("backtest", help="run a backtest")
     bt_sub = backtest.add_subparsers(dest="strategy", required=True)
@@ -260,6 +342,14 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_bars(client, log, args.symbol)
         if args.command == "health":
             return _cmd_health(client, log)
+        if args.command == "status":
+            return _cmd_status(client, log)
+        if args.command == "trade-now":
+            return _cmd_trade_now(client, log)
+        if args.command == "report":
+            return _cmd_report(client, log, args.send)
+        if args.command == "run":
+            return _cmd_run(client, log)
         if args.command == "backtest":
             if args.strategy == "buy-and-hold":
                 return _cmd_backtest_buy_and_hold(client, log, args)

@@ -14,9 +14,11 @@ from datetime import datetime, timedelta, timezone
 
 from alpaca.data.enums import DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
-from alpaca.data.requests import StockBarsRequest
+from alpaca.data.requests import StockBarsRequest, StockLatestBarRequest
 from alpaca.data.timeframe import TimeFrame
 from alpaca.trading.client import TradingClient
+from alpaca.trading.enums import OrderSide, TimeInForce
+from alpaca.trading.requests import MarketOrderRequest
 
 from .config import Config
 
@@ -60,3 +62,35 @@ class AlpacaClient:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=days * 2 + 5)
         return self.get_daily_bars(symbol, start, end)
+
+    def get_positions(self):
+        """List current Alpaca positions."""
+        return self._trading.get_all_positions()
+
+    def get_clock(self):
+        """Alpaca market clock: is_open, next_open, next_close."""
+        return self._trading.get_clock()
+
+    def get_latest_bar_close(self, symbol: str) -> float:
+        """Most recent IEX minute bar's close price. Used for sizing MOC orders.
+
+        Free-tier IEX data is delayed ~15 minutes, so at 3:45 PM ET this returns
+        the close around 3:30 PM. Live executor adds a buffer to handle drift.
+        """
+        req = StockLatestBarRequest(symbol_or_symbols=symbol, feed=DataFeed.IEX)
+        response = self._data.get_stock_latest_bar(req)
+        bar = response.get(symbol)
+        if bar is None:
+            raise RuntimeError(f"No latest bar available for {symbol}")
+        return float(bar.close)
+
+    def submit_moc_order(self, symbol: str, qty: int, side: str):
+        """Submit a Market-on-Close order. side is 'buy' or 'sell'."""
+        side_enum = OrderSide.BUY if side == "buy" else OrderSide.SELL
+        req = MarketOrderRequest(
+            symbol=symbol,
+            qty=qty,
+            side=side_enum,
+            time_in_force=TimeInForce.CLS,  # MOC: fills at the 4:00 PM auction
+        )
+        return self._trading.submit_order(req)

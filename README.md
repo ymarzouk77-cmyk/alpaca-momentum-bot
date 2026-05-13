@@ -4,7 +4,7 @@ Automated paper-trading bot on Alpaca with a dual momentum strategy. **Paper-onl
 
 ## Status
 
-Phase 3 (First strategy) — Antonacci dual momentum (GEM) on SPY/EFA/AGG, monthly rebalance, 12-month lookback. Engine clamps buys/sells to available cash/position so rotation rebalances are robust to overnight gaps.
+Phase 4 (Paper deployment, local) — APScheduler with trade job at 3:45 PM ET and report job at 4:30 PM ET. RiskManager is the single chokepoint for all live order placement; auto-resetting kill switch at −5% daily loss. Daily Discord reports + immediate alerts on a separate webhook. Live execution uses Market-on-Close orders (whole shares only); backtest engine continues to use fractional shares.
 
 ## Setup
 
@@ -20,15 +20,23 @@ Then open `.env` in your editor and fill in `ALPACA_API_KEY`, `ALPACA_SECRET_KEY
 ## CLI
 
 ```bash
-uv run python -m mybot.cli account     # account info
-uv run python -m mybot.cli bars SPY    # recent daily bars
-uv run python -m mybot.cli health      # connectivity + account status
-
-# equivalent shortcut (entry point):
+# read-only
 uv run mybot account
+uv run mybot bars SPY
+uv run mybot health
+uv run mybot status              # account + positions + bot state
+
+# live actions (Phase 4)
+uv run mybot trade-now           # run today's decide-and-trade cycle once
+uv run mybot report --send       # post today's Discord report immediately
+uv run mybot run                 # start the long-running scheduler
+
+# backtests (Phase 2-3)
+uv run mybot backtest dual-momentum --start 2010-01-01 --end 2024-12-31
+uv run mybot backtest buy-and-hold SPY --start 2023-01-01 --end 2024-12-31
 ```
 
-Every command writes structured JSON to `logs/runtime.log`. Errors also go to `logs/errors.log`.
+Every command writes structured JSON to `logs/runtime.log`. Errors also go to `logs/errors.log`. Orders go to `logs/orders.log`. Strategy signals go to `logs/signals.log`.
 
 ## Backtests
 
